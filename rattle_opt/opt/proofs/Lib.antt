@@ -1,0 +1,292 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Dot use dot3_fma64
+from Rattle.dsp_core.specs.Lemmas.Canon use
+    canon, fma-canon-a, fma-canon-b, fma-canon-c,
+    mul-canon-l, mul-canon-r, sub-canon-l, sub-canon-r
+from Rattle.dsp_core.specs.Lemmas.SimdLanes64 use
+    elem_lane_f64, simd_add64_cc, simd_add64_cr, simd_div64_rc, simd_fma64, simd_mul64, simd_op64
+use Rattle.geometry_central_opt.crate.needs
+from Rattle.geometry_central_opt.specs use Float, clane_f64, lane_f64, neg_one64, two64
+from RattleIeee.Arithmetic use add, div, mul, mul_add, sub
+from RattleIeee.Float use binary64, canonicalize
+from native.List use elements, get_or-set_same, length, lengths, set
+from std.List use List, map, zip_with
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, canon, elements)
+
+dot3_congr_r :
+    (ax ay az bx by bz bx' by' bz' : Float)
+    → canonicalize bx ≡ bx' → canonicalize by ≡ by' → canonicalize bz ≡ bz'
+    → dot3_fma64 ax ay az bx by bz ≡ dot3_fma64 ax ay az bx' by' bz'
+dot3_congr_r ax ay az bx by bz bx' by' bz' hbx hby hbz =
+    sym (fma-canon-b binary64 az bz (mul_add binary64 ay by (mul binary64 ax bx)))
+    ∙ ap (λ z. mul_add binary64 az z (mul_add binary64 ay by (mul binary64 ax bx))) hbz
+    ∙ ap (mul_add binary64 az bz') (
+        sym (fma-canon-b binary64 ay by (mul binary64 ax bx))
+        ∙ ap (λ y. mul_add binary64 ay y (mul binary64 ax bx)) hby
+        ∙ ap (mul_add binary64 ay by') (
+            sym (mul-canon-r binary64 ax bx)
+            ∙ ap (mul binary64 ax) hbx
+        )
+    )
+
+dot3_congr_l :
+    (ax ay az ax' ay' az' bx by bz : Float)
+    → canonicalize ax ≡ ax' → canonicalize ay ≡ ay' → canonicalize az ≡ az'
+    → dot3_fma64 ax ay az bx by bz ≡ dot3_fma64 ax' ay' az' bx by bz
+dot3_congr_l ax ay az ax' ay' az' bx by bz hax hay haz =
+    sym (fma-canon-a binary64 az bz (mul_add binary64 ay by (mul binary64 ax bx)))
+    ∙ ap (λ z. mul_add binary64 z bz (mul_add binary64 ay by (mul binary64 ax bx))) haz
+    ∙ ap (λ c. mul_add binary64 az' bz c) (
+        sym (fma-canon-a binary64 ay by (mul binary64 ax bx))
+        ∙ ap (λ y. mul_add binary64 y by (mul binary64 ax bx)) hay
+        ∙ ap (λ c. mul_add binary64 ay' by c) (
+            sym (mul-canon-l binary64 ax bx)
+            ∙ ap (λ x. mul binary64 x bx) hax
+        )
+    )
+
+cof_lane :
+    (a b c d m1 m2 r : List Float) (l : ℕ)
+    → map canonicalize m1 ≡ zip_with (mul binary64) a b
+    → map canonicalize m2 ≡ zip_with (mul binary64) c d
+    → map canonicalize r ≡ zip_with (sub binary64) m1 m2
+    → l < length a → l < length b → l < length c → l < length d
+    → l < length m1 → l < length m2
+    → clane_f64 r l
+      ≡ sub binary64
+          (mul binary64 (lane_f64 a l) (lane_f64 b l))
+          (mul binary64 (lane_f64 c l) (lane_f64 d l))
+cof_lane a b c d m1 m2 r l hm1 hm2 hsub ia ib ic id im1 im2 =
+    let h1 = simd_mul64 a b m1 l hm1 ia ib in
+    let h2 = simd_mul64 c d m2 l hm2 ic id in
+    let p1 = mul binary64 (lane_f64 a l) (lane_f64 b l) in
+    simd_op64 (sub binary64) m1 m2 r l hsub im1 im2
+    ∙ sym (sub-canon-l binary64 (lane_f64 m1 l) (lane_f64 m2 l))
+    ∙ ap (λ x. sub binary64 x (lane_f64 m2 l)) h1
+    ∙ sym (sub-canon-r binary64 p1 (lane_f64 m2 l))
+    ∙ ap (sub binary64 p1) h2
+
+mul_cc_lane :
+    (a b r : List Float) (x y : Float) (l : ℕ)
+    → map canonicalize r ≡ zip_with (mul binary64) a b
+    → l < length a → l < length b
+    → clane_f64 a l ≡ x → clane_f64 b l ≡ y
+    → clane_f64 r l ≡ mul binary64 x y
+mul_cc_lane a b r x y l hr ia ib ha hb =
+    simd_op64 (mul binary64) a b r l hr ia ib
+    ∙ sym (mul-canon-l binary64 (lane_f64 a l) (lane_f64 b l))
+    ∙ ap (λ u. mul binary64 u (lane_f64 b l)) ha
+    ∙ sym (mul-canon-r binary64 x (lane_f64 b l))
+    ∙ ap (mul binary64 x) hb
+
+-- ============================================================================
+-- 1. `quadric_cost_sym_f64x4` and `quadric_cost_batch_opt`
+-- ============================================================================
+
+pub quadric_cost_sym_f64x4-returns {𝓁} : needs.quadric_cost_sym_f64x4-returns-goal {𝓁}
+quadric_cost_sym_f64x4-returns known l lt =
+    let htwo = known.requires l lt in
+    let hvxx = simd_mul64 known.args.vx known.args.vx known.mul.result l known.mul.ensures.value omega omega in
+    let hvyy = simd_mul64 known.args.vy known.args.vy known.mul-2.result l known.mul-2.ensures.value omega omega in
+    let hvzz = simd_mul64 known.args.vz known.args.vz known.mul-3.result l known.mul-3.ensures.value omega omega in
+    let hvxy = simd_mul64 known.args.vx known.args.vy known.mul-4.result l known.mul-4.ensures.value omega omega in
+    let hvxz = simd_mul64 known.args.vx known.args.vz known.mul-5.result l known.mul-5.ensures.value omega omega in
+    let hvyz = simd_mul64 known.args.vy known.args.vz known.mul-6.result l known.mul-6.ensures.value omega omega in
+    let hdiag = known.dot3_fma_f64x4-diag.ensures.value l lt
+        ∙ dot3_congr_r _ _ _ _ _ _ _ _ _ hvxx hvyy hvzz in
+    let hoff = known.dot3_fma_f64x4-off.ensures.value l lt
+        ∙ dot3_congr_r _ _ _ _ _ _ _ _ _ hvxy hvxz hvyz in
+    let hbv = known.dot3_fma_f64x4-bv.ensures.value l lt in
+    let hs_ob = simd_add64_cc known.dot3_fma_f64x4-off.result known.dot3_fma_f64x4-bv.result known.add-s_ob.result l known.add-s_ob.ensures.value omega omega
+        ∙ ap (λ x. add binary64 x (clane_f64 known.dot3_fma_f64x4-bv.result l)) hoff
+        ∙ ap (add binary64 _) hbv in
+    let hs_dc = simd_add64_cr known.dot3_fma_f64x4-diag.result known.args.c known.add-s_dc.result l known.add-s_dc.ensures.value omega omega
+        ∙ ap (λ x. add binary64 x (lane_f64 known.args.c l)) hdiag in
+    simd_fma64 known.args.two known.add-s_ob.result known.add-s_dc.result known.mul_add.result l known.mul_add.ensures.value omega omega omega
+    ∙ ap (λ t. mul_add binary64 t (lane_f64 known.add-s_ob.result l) (lane_f64 known.add-s_dc.result l)) htwo
+    ∙ sym (fma-canon-b binary64 two64 (lane_f64 known.add-s_ob.result l) (lane_f64 known.add-s_dc.result l))
+    ∙ ap (λ x. mul_add binary64 two64 x (lane_f64 known.add-s_dc.result l)) hs_ob
+    ∙ sym (fma-canon-c binary64 two64 _ (lane_f64 known.add-s_dc.result l))
+    ∙ ap (mul_add binary64 two64 _) hs_dc
+
+pub quadric_cost_batch_opt-cost_opt_main-preserved {𝓁} : needs.quadric_cost_batch_opt-cost_opt_main-preserved-goal {𝓁}
+quadric_cost_batch_opt-cost_opt_main-preserved known =
+    let i = known.cost_opt_main.i in
+    let htwo = known.cost_opt_main.invariant.2 in
+    let prev = known.cost_opt_main.invariant.3 in
+    (omega, omega, htwo, λ k hlt.
+        let c : (k < i) ⊎ (i ≤ k) = omega in
+        elim c [
+          | inl lt_i ↦ ap canonicalize (known.store_f64x4.ensures.before k lt_i) ∙ prev k lt_i
+          | inr ge_i ↦
+              let l = k - i in
+              let hl : l < 4 = omega in
+              let hk : i + l ≡ k = omega only ge_i in
+              let hst = ap (λ idx. clane_f64 known.borrow-store_f64x4.new idx) (sym hk)
+                  ∙ ap canonicalize (known.store_f64x4.ensures.inside l hl) in
+              let h1 = known.load_f64x4.ensures.value l hl ∙ ap (lane_f64 known.args.a00.now) hk in
+              let h2 = known.load_f64x4-2.ensures.value l hl ∙ ap (lane_f64 known.args.a01.now) hk in
+              let h3 = known.load_f64x4-3.ensures.value l hl ∙ ap (lane_f64 known.args.a02.now) hk in
+              let h4 = known.load_f64x4-4.ensures.value l hl ∙ ap (lane_f64 known.args.a11.now) hk in
+              let h5 = known.load_f64x4-5.ensures.value l hl ∙ ap (lane_f64 known.args.a12.now) hk in
+              let h6 = known.load_f64x4-6.ensures.value l hl ∙ ap (lane_f64 known.args.a22.now) hk in
+              let h7 = known.load_f64x4-7.ensures.value l hl ∙ ap (lane_f64 known.args.bx.now) hk in
+              let h8 = known.load_f64x4-8.ensures.value l hl ∙ ap (lane_f64 known.args.by.now) hk in
+              let h9 = known.load_f64x4-9.ensures.value l hl ∙ ap (lane_f64 known.args.bz.now) hk in
+              let h10 = known.load_f64x4-10.ensures.value l hl ∙ ap (lane_f64 known.args.c.now) hk in
+              let h11 = known.load_f64x4-11.ensures.value l hl ∙ ap (lane_f64 known.args.vx.now) hk in
+              let h12 = known.load_f64x4-12.ensures.value l hl ∙ ap (lane_f64 known.args.vy.now) hk in
+              let h13 = known.load_f64x4-13.ensures.value l hl ∙ ap (lane_f64 known.args.vz.now) hk in
+              hst ∙ grind_qf only (known.quadric_cost_sym_f64x4-res.ensures.value l hl, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13)
+        ])
+
+-- ============================================================================
+-- 2. `quadric_cramer_sym3_f64x4` and `quadric_cramer_sym3_batch_opt`
+-- ============================================================================
+
+pub quadric_cramer_sym3_f64x4-returns-clause-det {𝓁} : needs.quadric_cramer_sym3_f64x4-returns-clause-det-goal {𝓁}
+quadric_cramer_sym3_f64x4-returns-clause-det known l lt =
+    let h00 = cof_lane known.args.a11 known.args.a22 known.args.a12 known.args.a12 known.mul.result known.mul-2.result known.sub-c00.result l known.mul.ensures.value known.mul-2.ensures.value known.sub-c00.ensures.value omega omega omega omega omega omega in
+    let h01 = cof_lane known.args.a02 known.args.a12 known.args.a01 known.args.a22 known.mul-3.result known.mul-4.result known.sub-c01.result l known.mul-3.ensures.value known.mul-4.ensures.value known.sub-c01.ensures.value omega omega omega omega omega omega in
+    let h02 = cof_lane known.args.a01 known.args.a12 known.args.a02 known.args.a11 known.mul-5.result known.mul-6.result known.sub-c02.result l known.mul-5.ensures.value known.mul-6.ensures.value known.sub-c02.ensures.value omega omega omega omega omega omega in
+    known.dot3_fma_f64x4-det.ensures.value l lt
+    ∙ dot3_congr_r _ _ _ _ _ _ _ _ _ h00 h01 h02
+
+pub quadric_cramer_sym3_f64x4-returns-clause-x {𝓁} : needs.quadric_cramer_sym3_f64x4-returns-clause-x-goal {𝓁}
+quadric_cramer_sym3_f64x4-returns-clause-x known l lt =
+    let h00 = cof_lane known.args.a11 known.args.a22 known.args.a12 known.args.a12 known.mul.result known.mul-2.result known.sub-c00.result l known.mul.ensures.value known.mul-2.ensures.value known.sub-c00.ensures.value omega omega omega omega omega omega in
+    let h01 = cof_lane known.args.a02 known.args.a12 known.args.a01 known.args.a22 known.mul-3.result known.mul-4.result known.sub-c01.result l known.mul-3.ensures.value known.mul-4.ensures.value known.sub-c01.ensures.value omega omega omega omega omega omega in
+    let h02 = cof_lane known.args.a01 known.args.a12 known.args.a02 known.args.a11 known.mul-5.result known.mul-6.result known.sub-c02.result l known.mul-5.ensures.value known.mul-6.ensures.value known.sub-c02.ensures.value omega omega omega omega omega omega in
+    let hdet = known.dot3_fma_f64x4-det.ensures.value l lt ∙ dot3_congr_r _ _ _ _ _ _ _ _ _ h00 h01 h02 in
+    let hinv = simd_div64_rc known.args.neg_one known.dot3_fma_f64x4-det.result known.div-inv_det.result l known.div-inv_det.ensures.value omega omega
+        ∙ ap (λ x. div binary64 x (clane_f64 known.dot3_fma_f64x4-det.result l)) (known.requires l lt)
+        ∙ ap (div binary64 neg_one64) hdet in
+    let hnum = known.dot3_fma_f64x4.ensures.value l lt ∙ dot3_congr_l _ _ _ _ _ _ _ _ _ h00 h01 h02 in
+    mul_cc_lane known.dot3_fma_f64x4.result known.div-inv_det.result known.mul-rx.result _ _ l known.mul-rx.ensures.value omega omega hnum hinv
+
+pub quadric_cramer_sym3_f64x4-returns-clause-y {𝓁} : needs.quadric_cramer_sym3_f64x4-returns-clause-y-goal {𝓁}
+quadric_cramer_sym3_f64x4-returns-clause-y known l lt =
+    let h00 = cof_lane known.args.a11 known.args.a22 known.args.a12 known.args.a12 known.mul.result known.mul-2.result known.sub-c00.result l known.mul.ensures.value known.mul-2.ensures.value known.sub-c00.ensures.value omega omega omega omega omega omega in
+    let h01 = cof_lane known.args.a02 known.args.a12 known.args.a01 known.args.a22 known.mul-3.result known.mul-4.result known.sub-c01.result l known.mul-3.ensures.value known.mul-4.ensures.value known.sub-c01.ensures.value omega omega omega omega omega omega in
+    let h02 = cof_lane known.args.a01 known.args.a12 known.args.a02 known.args.a11 known.mul-5.result known.mul-6.result known.sub-c02.result l known.mul-5.ensures.value known.mul-6.ensures.value known.sub-c02.ensures.value omega omega omega omega omega omega in
+    let h11 = cof_lane known.args.a00 known.args.a22 known.args.a02 known.args.a02 known.mul-7.result known.mul-8.result known.sub-c11.result l known.mul-7.ensures.value known.mul-8.ensures.value known.sub-c11.ensures.value omega omega omega omega omega omega in
+    let h12 = cof_lane known.args.a01 known.args.a02 known.args.a00 known.args.a12 known.mul-9.result known.mul-10.result known.sub-c12.result l known.mul-9.ensures.value known.mul-10.ensures.value known.sub-c12.ensures.value omega omega omega omega omega omega in
+    let hdet = known.dot3_fma_f64x4-det.ensures.value l lt ∙ dot3_congr_r _ _ _ _ _ _ _ _ _ h00 h01 h02 in
+    let hinv = simd_div64_rc known.args.neg_one known.dot3_fma_f64x4-det.result known.div-inv_det.result l known.div-inv_det.ensures.value omega omega
+        ∙ ap (λ x. div binary64 x (clane_f64 known.dot3_fma_f64x4-det.result l)) (known.requires l lt)
+        ∙ ap (div binary64 neg_one64) hdet in
+    let hnum = known.dot3_fma_f64x4-2.ensures.value l lt ∙ dot3_congr_l _ _ _ _ _ _ _ _ _ h01 h11 h12 in
+    mul_cc_lane known.dot3_fma_f64x4-2.result known.div-inv_det.result known.mul-ry.result _ _ l known.mul-ry.ensures.value omega omega hnum hinv
+
+pub quadric_cramer_sym3_f64x4-returns-clause-z {𝓁} : needs.quadric_cramer_sym3_f64x4-returns-clause-z-goal {𝓁}
+quadric_cramer_sym3_f64x4-returns-clause-z known l lt =
+    let h00 = cof_lane known.args.a11 known.args.a22 known.args.a12 known.args.a12 known.mul.result known.mul-2.result known.sub-c00.result l known.mul.ensures.value known.mul-2.ensures.value known.sub-c00.ensures.value omega omega omega omega omega omega in
+    let h01 = cof_lane known.args.a02 known.args.a12 known.args.a01 known.args.a22 known.mul-3.result known.mul-4.result known.sub-c01.result l known.mul-3.ensures.value known.mul-4.ensures.value known.sub-c01.ensures.value omega omega omega omega omega omega in
+    let h02 = cof_lane known.args.a01 known.args.a12 known.args.a02 known.args.a11 known.mul-5.result known.mul-6.result known.sub-c02.result l known.mul-5.ensures.value known.mul-6.ensures.value known.sub-c02.ensures.value omega omega omega omega omega omega in
+    let h12 = cof_lane known.args.a01 known.args.a02 known.args.a00 known.args.a12 known.mul-9.result known.mul-10.result known.sub-c12.result l known.mul-9.ensures.value known.mul-10.ensures.value known.sub-c12.ensures.value omega omega omega omega omega omega in
+    let h22 = cof_lane known.args.a00 known.args.a11 known.args.a01 known.args.a01 known.mul-11.result known.mul-12.result known.sub-c22.result l known.mul-11.ensures.value known.mul-12.ensures.value known.sub-c22.ensures.value omega omega omega omega omega omega in
+    let hdet = known.dot3_fma_f64x4-det.ensures.value l lt ∙ dot3_congr_r _ _ _ _ _ _ _ _ _ h00 h01 h02 in
+    let hinv = simd_div64_rc known.args.neg_one known.dot3_fma_f64x4-det.result known.div-inv_det.result l known.div-inv_det.ensures.value omega omega
+        ∙ ap (λ x. div binary64 x (clane_f64 known.dot3_fma_f64x4-det.result l)) (known.requires l lt)
+        ∙ ap (div binary64 neg_one64) hdet in
+    let hnum = known.dot3_fma_f64x4-3.ensures.value l lt ∙ dot3_congr_l _ _ _ _ _ _ _ _ _ h02 h12 h22 in
+    mul_cc_lane known.dot3_fma_f64x4-3.result known.div-inv_det.result known.mul-rz.result _ _ l known.mul-rz.ensures.value omega omega hnum hinv
+
+pub quadric_cramer_sym3_batch_opt-cramer_opt_main-preserved {𝓁} : needs.quadric_cramer_sym3_batch_opt-cramer_opt_main-preserved-goal {𝓁}
+quadric_cramer_sym3_batch_opt-cramer_opt_main-preserved known =
+    let i = known.cramer_opt_main.i in
+    let inv = known.cramer_opt_main.invariant in
+    let hneg = inv.5 in
+    let prev = inv.6 in
+    (omega, omega, omega, omega, omega, hneg, λ k hlt.
+        let c : (k < i) ⊎ (i ≤ k) = omega in
+        elim c [
+          | inl lt_i ↦
+              let p = prev k lt_i in
+              (ap canonicalize (known.store_f64x4.ensures.before k lt_i) ∙ p.0,
+               ap canonicalize (known.store_f64x4-2.ensures.before k lt_i) ∙ p.1,
+               ap canonicalize (known.store_f64x4-3.ensures.before k lt_i) ∙ p.2,
+               ap canonicalize (known.store_f64x4-4.ensures.before k lt_i) ∙ p.3)
+          | inr ge_i ↦
+              let l = k - i in
+              let hl : l < 4 = omega in
+              let hk : i + l ≡ k = omega only ge_i in
+              let hx = ap (λ idx. clane_f64 known.borrow-store_f64x4.new idx) (sym hk) ∙ ap canonicalize (known.store_f64x4.ensures.inside l hl) in
+              let hy = ap (λ idx. clane_f64 known.borrow-store_f64x4-2.new idx) (sym hk) ∙ ap canonicalize (known.store_f64x4-2.ensures.inside l hl) in
+              let hz = ap (λ idx. clane_f64 known.borrow-store_f64x4-3.new idx) (sym hk) ∙ ap canonicalize (known.store_f64x4-3.ensures.inside l hl) in
+              let hd = ap (λ idx. clane_f64 known.borrow-store_f64x4-4.new idx) (sym hk) ∙ ap canonicalize (known.store_f64x4-4.ensures.inside l hl) in
+              let h1 = known.load_f64x4.ensures.value l hl ∙ ap (lane_f64 known.args.a00.now) hk in
+              let h2 = known.load_f64x4-2.ensures.value l hl ∙ ap (lane_f64 known.args.a01.now) hk in
+              let h3 = known.load_f64x4-3.ensures.value l hl ∙ ap (lane_f64 known.args.a02.now) hk in
+              let h4 = known.load_f64x4-4.ensures.value l hl ∙ ap (lane_f64 known.args.a11.now) hk in
+              let h5 = known.load_f64x4-5.ensures.value l hl ∙ ap (lane_f64 known.args.a12.now) hk in
+              let h6 = known.load_f64x4-6.ensures.value l hl ∙ ap (lane_f64 known.args.a22.now) hk in
+              let h7 = known.load_f64x4-7.ensures.value l hl ∙ ap (lane_f64 known.args.bx.now) hk in
+              let h8 = known.load_f64x4-8.ensures.value l hl ∙ ap (lane_f64 known.args.by.now) hk in
+              let h9 = known.load_f64x4-9.ensures.value l hl ∙ ap (lane_f64 known.args.bz.now) hk in
+              (hx ∙ grind_qf only (known.quadric_cramer_sym3_f64x4-rx.ensures.x l hl, h1, h2, h3, h4, h5, h6, h7, h8, h9),
+               hy ∙ grind_qf only (known.quadric_cramer_sym3_f64x4-rx.ensures.y l hl, h1, h2, h3, h4, h5, h6, h7, h8, h9),
+               hz ∙ grind_qf only (known.quadric_cramer_sym3_f64x4-rx.ensures.z l hl, h1, h2, h3, h4, h5, h6, h7, h8, h9),
+               hd ∙ grind_qf only (known.quadric_cramer_sym3_f64x4-rx.ensures.det l hl, h1, h2, h3, h4, h5, h6))
+        ])
+
+pub quadric_cramer_sym3_batch_opt-cramer_opt_tail-preserved {𝓁} : needs.quadric_cramer_sym3_batch_opt-cramer_opt_tail-preserved-goal {𝓁}
+quadric_cramer_sym3_batch_opt-cramer_opt_tail-preserved known =
+    let i = known.cramer_opt_tail.i in
+    let inv = known.cramer_opt_tail.invariant in
+    let n = known.len-n.result in
+    let lx : _ = grind (lengths, inv.1) in
+    let ly : _ = grind (lengths, inv.2) in
+    let lz : _ = grind (lengths, inv.3) in
+    let ld : _ = grind (lengths, inv.4) in
+    let ha00 = elem_lane_f64 known.args.a00.now i i known.element-a00.value refl known.element-a00.is in
+    let ha01 = elem_lane_f64 known.args.a01.now i i known.element-a01.value refl known.element-a01.is in
+    let ha02 = elem_lane_f64 known.args.a02.now i i known.element-a02.value refl known.element-a02.is in
+    let ha11 = elem_lane_f64 known.args.a11.now i i known.element-a11.value refl known.element-a11.is in
+    let ha12 = elem_lane_f64 known.args.a12.now i i known.element-a12.value refl known.element-a12.is in
+    let ha22 = elem_lane_f64 known.args.a22.now i i known.element-a22.value refl known.element-a22.is in
+    let hbx = elem_lane_f64 known.args.bx.now i i known.element-bx.value refl known.element-bx.is in
+    let hby = elem_lane_f64 known.args.by.now i i known.element-by.value refl known.element-by.is in
+    let hbz = elem_lane_f64 known.args.bz.now i i known.element-bz.value refl known.element-bz.is in
+    (omega, lx, ly, lz, ld, λ k hk.
+        let c : (k < i) ⊎ (k ≡ i) = omega in
+        elim c [
+          | inl hlt ↦
+              let p = inv.5 k hlt in
+              (grind only (elements, p.0, hlt),
+               grind only (elements, p.1, hlt),
+               grind only (elements, p.2, hlt),
+               grind only (elements, p.3, hlt))
+          | inr heq ↦
+              let i_lt : i < n = omega in
+              let rx = known.quadric_cramer_sym3_scalar-rx.result in
+              let ha00k = ha00 ∙ ap (lane_f64 known.args.a00.now) (sym heq) in
+              let ha01k = ha01 ∙ ap (lane_f64 known.args.a01.now) (sym heq) in
+              let ha02k = ha02 ∙ ap (lane_f64 known.args.a02.now) (sym heq) in
+              let ha11k = ha11 ∙ ap (lane_f64 known.args.a11.now) (sym heq) in
+              let ha12k = ha12 ∙ ap (lane_f64 known.args.a12.now) (sym heq) in
+              let ha22k = ha22 ∙ ap (lane_f64 known.args.a22.now) (sym heq) in
+              let hbxk = hbx ∙ ap (lane_f64 known.args.bx.now) (sym heq) in
+              let hbyk = hby ∙ ap (lane_f64 known.args.by.now) (sym heq) in
+              let hbzk = hbz ∙ ap (lane_f64 known.args.bz.now) (sym heq) in
+              let sx = ap (λ idx. clane_f64 (set known.cramer_opt_tail.out_x i rx.0) idx) heq
+                  ∙ ap canonicalize (get_or-set_same known.cramer_opt_tail.out_x i rx.0 _ (omega (i_lt, inv.1))) in
+              let sy = ap (λ idx. clane_f64 (set known.cramer_opt_tail.out_y i rx.1) idx) heq
+                  ∙ ap canonicalize (get_or-set_same known.cramer_opt_tail.out_y i rx.1 _ (omega (i_lt, inv.2))) in
+              let sz = ap (λ idx. clane_f64 (set known.cramer_opt_tail.out_z i rx.2) idx) heq
+                  ∙ ap canonicalize (get_or-set_same known.cramer_opt_tail.out_z i rx.2 _ (omega (i_lt, inv.3))) in
+              let sd = ap (λ idx. clane_f64 (set known.cramer_opt_tail.out_det i rx.3) idx) heq
+                  ∙ ap canonicalize (get_or-set_same known.cramer_opt_tail.out_det i rx.3 _ (omega (i_lt, inv.4))) in
+              (sx ∙ known.quadric_cramer_sym3_scalar-rx.ensures.x ∙ grind_qf only (ha00k, ha01k, ha02k, ha11k, ha12k, ha22k, hbxk, hbyk, hbzk),
+               sy ∙ known.quadric_cramer_sym3_scalar-rx.ensures.y ∙ grind_qf only (ha00k, ha01k, ha02k, ha11k, ha12k, ha22k, hbxk, hbyk, hbzk),
+               sz ∙ known.quadric_cramer_sym3_scalar-rx.ensures.z ∙ grind_qf only (ha00k, ha01k, ha02k, ha11k, ha12k, ha22k, hbxk, hbyk, hbzk),
+               sd ∙ known.quadric_cramer_sym3_scalar-rx.ensures.det ∙ grind_qf only (ha00k, ha01k, ha02k, ha11k, ha12k, ha22k))
+        ])

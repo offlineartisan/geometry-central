@@ -1,0 +1,209 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved scalar reference kernels (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`)
+//! for `nmwsharp/geometry-central` 3x3 symmetric quadric error simplification:
+//! - `quadric_cost_sym_scalar` / `quadric_cost_batch_base`: symmetric 6-entry quadratic form
+//! - `quadric_cramer_sym3_scalar` / `quadric_cramer_sym3_batch_base`: closed-form symmetric 3x3
+//!   cofactor/adjugate/Cramer solver returning `(x, y, z, det)`.
+
+use dsp_core::{add64, div64, dot3_fma64, mul64, sub64};
+
+#[inline(always)]
+pub fn quadric_cost_sym_scalar(
+    a00: f64, a01: f64, a02: f64, a11: f64, a12: f64, a22: f64,
+    bx: f64, by: f64, bz: f64, c: f64,
+    vx: f64, vy: f64, vz: f64,
+) -> f64
+    ensures {
+        specs.canonicalize result ≡ specs.quadric_cost_sym_f64
+            a00 a01 a02 a11 a12 a22 bx by bz c vx vy vz
+    }
+{
+    let diag = dot3_fma64(a00, a11, a22, mul64(vx, vx), mul64(vy, vy), mul64(vz, vz));
+    let off = dot3_fma64(a01, a02, a12, mul64(vx, vy), mul64(vx, vz), mul64(vy, vz));
+    let bv = dot3_fma64(bx, by, bz, vx, vy, vz);
+    let s_ob = add64(off, bv);
+    let s_dc = add64(diag, c);
+    (2.0_f64).mul_add(s_ob, s_dc)
+}
+
+#[inline(never)]
+pub fn quadric_cost_batch_base(
+    a00: &[f64], a01: &[f64], a02: &[f64], a11: &[f64], a12: &[f64], a22: &[f64],
+    bx: &[f64], by: &[f64], bz: &[f64], c: &[f64],
+    vx: &[f64], vy: &[f64], vz: &[f64],
+    out: &mut [f64],
+)
+    requires {
+        (length a01.now ≡ length a00.now)
+        × (length a02.now ≡ length a00.now)
+        × (length a11.now ≡ length a00.now)
+        × (length a12.now ≡ length a00.now)
+        × (length a22.now ≡ length a00.now)
+        × (length bx.now ≡ length a00.now)
+        × (length by.now ≡ length a00.now)
+        × (length bz.now ≡ length a00.now)
+        × (length c.now ≡ length a00.now)
+        × (length vx.now ≡ length a00.now)
+        × (length vy.now ≡ length a00.now)
+        × (length vz.now ≡ length a00.now)
+        × (length out.old ≡ length a00.now)
+    }
+    ensures len { length out.new ≡ length a00.now }
+    ensures elems {
+        (k : ℕ) → k < length a00.now →
+            specs.clane_f64 out.new k ≡ specs.quadric_cost_sym_f64
+                (specs.lane_f64 a00.now k) (specs.lane_f64 a01.now k) (specs.lane_f64 a02.now k)
+                (specs.lane_f64 a11.now k) (specs.lane_f64 a12.now k) (specs.lane_f64 a22.now k)
+                (specs.lane_f64 bx.now k) (specs.lane_f64 by.now k) (specs.lane_f64 bz.now k)
+                (specs.lane_f64 c.now k)
+                (specs.lane_f64 vx.now k) (specs.lane_f64 vy.now k) (specs.lane_f64 vz.now k)
+    }
+{
+    let n = a00.len();
+    let mut i: usize = 0;
+    'cost_base: while i < n {
+        out[i] = quadric_cost_sym_scalar(
+            a00[i], a01[i], a02[i], a11[i], a12[i], a22[i],
+            bx[i], by[i], bz[i], c[i],
+            vx[i], vy[i], vz[i],
+        );
+        i += 1;
+    }
+}
+
+#[inline(always)]
+pub fn quadric_cramer_sym3_scalar(
+    a00: f64, a01: f64, a02: f64, a11: f64, a12: f64, a22: f64,
+    bx: f64, by: f64, bz: f64,
+) -> (f64, f64, f64, f64)
+    ensures x {
+        specs.canonicalize result.0 ≡ specs.cramer_sym3_f64_x a00 a01 a02 a11 a12 a22 bx by bz
+    }
+    ensures y {
+        specs.canonicalize result.1 ≡ specs.cramer_sym3_f64_y a00 a01 a02 a11 a12 a22 bx by bz
+    }
+    ensures z {
+        specs.canonicalize result.2 ≡ specs.cramer_sym3_f64_z a00 a01 a02 a11 a12 a22 bx by bz
+    }
+    ensures det {
+        specs.canonicalize result.3 ≡ specs.det3_sym_f64 a00 a01 a02 a11 a12 a22
+    }
+{
+    let c00 = sub64(mul64(a11, a22), mul64(a12, a12));
+    let c01 = sub64(mul64(a02, a12), mul64(a01, a22));
+    let c02 = sub64(mul64(a01, a12), mul64(a02, a11));
+    let c11 = sub64(mul64(a00, a22), mul64(a02, a02));
+    let c12 = sub64(mul64(a01, a02), mul64(a00, a12));
+    let c22 = sub64(mul64(a00, a11), mul64(a01, a01));
+    let det = dot3_fma64(a00, a01, a02, c00, c01, c02);
+    let inv_det = div64(-1.0_f64, det);
+    let rx = mul64(dot3_fma64(c00, c01, c02, bx, by, bz), inv_det);
+    let ry = mul64(dot3_fma64(c01, c11, c12, bx, by, bz), inv_det);
+    let rz = mul64(dot3_fma64(c02, c12, c22, bx, by, bz), inv_det);
+    (rx, ry, rz, det)
+}
+
+#[inline(never)]
+pub fn quadric_cramer_sym3_batch_base(
+    a00: &[f64], a01: &[f64], a02: &[f64], a11: &[f64], a12: &[f64], a22: &[f64],
+    bx: &[f64], by: &[f64], bz: &[f64],
+    out_x: &mut [f64], out_y: &mut [f64], out_z: &mut [f64], out_det: &mut [f64],
+)
+    requires {
+        (length a01.now ≡ length a00.now)
+        × (length a02.now ≡ length a00.now)
+        × (length a11.now ≡ length a00.now)
+        × (length a12.now ≡ length a00.now)
+        × (length a22.now ≡ length a00.now)
+        × (length bx.now ≡ length a00.now)
+        × (length by.now ≡ length a00.now)
+        × (length bz.now ≡ length a00.now)
+        × (length out_x.old ≡ length a00.now)
+        × (length out_y.old ≡ length a00.now)
+        × (length out_z.old ≡ length a00.now)
+        × (length out_det.old ≡ length a00.now)
+    }
+    ensures len_x { length out_x.new ≡ length a00.now }
+    ensures len_y { length out_y.new ≡ length a00.now }
+    ensures len_z { length out_z.new ≡ length a00.now }
+    ensures len_det { length out_det.new ≡ length a00.now }
+    ensures elems {
+        (k : ℕ) → k < length a00.now →
+            (specs.clane_f64 out_x.new k ≡ specs.cramer_sym3_f64_x
+                (specs.lane_f64 a00.now k) (specs.lane_f64 a01.now k) (specs.lane_f64 a02.now k)
+                (specs.lane_f64 a11.now k) (specs.lane_f64 a12.now k) (specs.lane_f64 a22.now k)
+                (specs.lane_f64 bx.now k) (specs.lane_f64 by.now k) (specs.lane_f64 bz.now k))
+            × (specs.clane_f64 out_y.new k ≡ specs.cramer_sym3_f64_y
+                (specs.lane_f64 a00.now k) (specs.lane_f64 a01.now k) (specs.lane_f64 a02.now k)
+                (specs.lane_f64 a11.now k) (specs.lane_f64 a12.now k) (specs.lane_f64 a22.now k)
+                (specs.lane_f64 bx.now k) (specs.lane_f64 by.now k) (specs.lane_f64 bz.now k))
+            × (specs.clane_f64 out_z.new k ≡ specs.cramer_sym3_f64_z
+                (specs.lane_f64 a00.now k) (specs.lane_f64 a01.now k) (specs.lane_f64 a02.now k)
+                (specs.lane_f64 a11.now k) (specs.lane_f64 a12.now k) (specs.lane_f64 a22.now k)
+                (specs.lane_f64 bx.now k) (specs.lane_f64 by.now k) (specs.lane_f64 bz.now k))
+            × (specs.clane_f64 out_det.new k ≡ specs.det3_sym_f64
+                (specs.lane_f64 a00.now k) (specs.lane_f64 a01.now k) (specs.lane_f64 a02.now k)
+                (specs.lane_f64 a11.now k) (specs.lane_f64 a12.now k) (specs.lane_f64 a22.now k))
+    }
+{
+    let n = a00.len();
+    let mut i: usize = 0;
+    'cramer_base: while i < n {
+        let (rx, ry, rz, det) = quadric_cramer_sym3_scalar(
+            a00[i], a01[i], a02[i], a11[i], a12[i], a22[i],
+            bx[i], by[i], bz[i],
+        );
+        out_x[i] = rx;
+        out_y[i] = ry;
+        out_z[i] = rz;
+        out_det[i] = det;
+        i += 1;
+    }
+}
+
+#[test]
+fn test_quadric_base_smoke() {
+    // Diagonal quadric: A = diag(2, 4, 8), b = (-4, 8, -24), c = 100
+    // Optimal point: x = (2, -2, 3), cost at x = 2*4 + 4*4 + 8*9 + 2*(-8 - 16 - 72) + 100 = 96 - 192 + 100 = 4
+    let a00 = [2.0_f64, 4.0, 1.0];
+    let a01 = [0.0_f64, 1.0, 0.0];
+    let a02 = [0.0_f64, 0.0, 0.0];
+    let a11 = [4.0_f64, 3.0, 0.0];
+    let a12 = [0.0_f64, 0.0, 0.0];
+    let a22 = [8.0_f64, 2.0, 0.0];
+    let bx = [-4.0_f64, -5.0, -1.0];
+    let by = [8.0_f64, -4.0, 0.0];
+    let bz = [-24.0_f64, -6.0, 0.0];
+    let c = [100.0_f64, 50.0, 1.0];
+
+    let mut ox = [0.0_f64; 3];
+    let mut oy = [0.0_f64; 3];
+    let mut oz = [0.0_f64; 3];
+    let mut odet = [0.0_f64; 3];
+    quadric_cramer_sym3_batch_base(&a00, &a01, &a02, &a11, &a12, &a22, &bx, &by, &bz, &mut ox, &mut oy, &mut oz, &mut odet);
+    assert_eq!(odet[0], 64.0_f64);
+    assert_eq!(ox[0], 2.0_f64);
+    assert_eq!(oy[0], -2.0_f64);
+    assert_eq!(oz[0], 3.0_f64);
+
+    // Coupled SPD matrix: [4,1,0; 1,3,0; 0,0,2], det = 2*(12-1) = 22, x = (1, 1, 3) => b = (-5, -4, -6)
+    assert_eq!(odet[1], 22.0_f64);
+    assert_eq!(ox[1], 1.0_f64);
+    assert_eq!(oy[1], 1.0_f64);
+    assert_eq!(oz[1], 3.0_f64);
+
+    // Singular planar matrix: rank 1 => det = 0
+    assert_eq!(odet[2], 0.0_f64);
+
+    let vx_in = [2.0_f64, 1.0, 0.0];
+    let vy_in = [-2.0_f64, 1.0, 0.0];
+    let vz_in = [3.0_f64, 3.0, 0.0];
+    let mut oc = [0.0_f64; 3];
+    quadric_cost_batch_base(&a00, &a01, &a02, &a11, &a12, &a22, &bx, &by, &bz, &c, &vx_in, &vy_in, &vz_in, &mut oc);
+    assert_eq!(oc[0], 4.0_f64);
+    // For quadric 1 at (1,1,3): 4+2+3+18 + 2*(-5-4-18) + 50 = 27 - 54 + 50 = 23
+    assert_eq!(oc[1], 23.0_f64);
+}

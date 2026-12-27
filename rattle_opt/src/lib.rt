@@ -1,0 +1,105 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Safe C ABI bridge (`0` `unsafe`, `0` axioms, `proved = True`) exporting
+//! `geometry_central_base` and `geometry_central_opt` batch kernels.
+
+use geometry_central_base::{quadric_cost_batch_base, quadric_cramer_sym3_batch_base};
+use geometry_central_opt::{quadric_cost_batch_opt, quadric_cramer_sym3_batch_opt};
+
+#[unsafe(no_mangle)]
+pub extern "C" fn gc_rattle_quadric_cost_base(
+    a00: &[f64], a01: &[f64], a02: &[f64], a11: &[f64], a12: &[f64], a22: &[f64],
+    bx: &[f64], by: &[f64], bz: &[f64], c: &[f64],
+    vx: &[f64], vy: &[f64], vz: &[f64],
+    out: &mut [f64],
+) -> i32
+    ensures {
+        (length out.new ≡ length out.old)
+    }
+{
+    let n = a00.len();
+    if a01.len() != n || a02.len() != n || a11.len() != n || a12.len() != n || a22.len() != n
+        || bx.len() != n || by.len() != n || bz.len() != n || c.len() != n
+        || vx.len() != n || vy.len() != n || vz.len() != n || out.len() != n
+    {
+        return -1;
+    }
+    quadric_cost_batch_base(a00, a01, a02, a11, a12, a22, bx, by, bz, c, vx, vy, vz, out);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn gc_rattle_quadric_cost_opt(
+    a00: &[f64], a01: &[f64], a02: &[f64], a11: &[f64], a12: &[f64], a22: &[f64],
+    bx: &[f64], by: &[f64], bz: &[f64], c: &[f64],
+    vx: &[f64], vy: &[f64], vz: &[f64],
+    out: &mut [f64],
+) -> i32
+    ensures {
+        (length out.new ≡ length out.old)
+    }
+{
+    let n = a00.len();
+    if a01.len() != n || a02.len() != n || a11.len() != n || a12.len() != n || a22.len() != n
+        || bx.len() != n || by.len() != n || bz.len() != n || c.len() != n
+        || vx.len() != n || vy.len() != n || vz.len() != n || out.len() != n
+    {
+        return -1;
+    }
+    quadric_cost_batch_opt(a00, a01, a02, a11, a12, a22, bx, by, bz, c, vx, vy, vz, out);
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn gc_rattle_quadric_cramer_sym3_base(
+    a00: &[f64], a01: &[f64], a02: &[f64], a11: &[f64], a12: &[f64], a22: &[f64],
+    bx: &[f64], by: &[f64], bz: &[f64],
+    out_x: &mut [f64], out_y: &mut [f64], out_z: &mut [f64], out_det: &mut [f64],
+) -> i32
+    ensures {
+        (length out_x.new ≡ length out_x.old)
+        × (length out_y.new ≡ length out_y.old)
+        × (length out_z.new ≡ length out_z.old)
+        × (length out_det.new ≡ length out_det.old)
+    }
+{
+    let n = a00.len();
+    if a01.len() != n || a02.len() != n || a11.len() != n || a12.len() != n || a22.len() != n
+        || bx.len() != n || by.len() != n || bz.len() != n
+        || out_x.len() != n || out_y.len() != n || out_z.len() != n || out_det.len() != n
+    {
+        return -1;
+    }
+    quadric_cramer_sym3_batch_base(
+        a00, a01, a02, a11, a12, a22, bx, by, bz, out_x, out_y, out_z, out_det,
+    );
+    0
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn gc_rattle_quadric_cramer_sym3_opt(
+    a00: &[f64], a01: &[f64], a02: &[f64], a11: &[f64], a12: &[f64], a22: &[f64],
+    bx: &[f64], by: &[f64], bz: &[f64],
+    out_x: &mut [f64], out_y: &mut [f64], out_z: &mut [f64], out_det: &mut [f64],
+) -> i32
+    ensures {
+        (length out_x.new ≡ length out_x.old)
+        × (length out_y.new ≡ length out_y.old)
+        × (length out_z.new ≡ length out_z.old)
+        × (length out_det.new ≡ length out_det.old)
+    }
+{
+    let n = a00.len();
+    if a01.len() != n || a02.len() != n || a11.len() != n || a12.len() != n || a22.len() != n
+        || bx.len() != n || by.len() != n || bz.len() != n
+        || out_x.len() != n || out_y.len() != n || out_z.len() != n || out_det.len() != n
+    {
+        return -1;
+    }
+    quadric_cramer_sym3_batch_opt(
+        a00, a01, a02, a11, a12, a22, bx, by, bz, out_x, out_y, out_z, out_det,
+    );
+    0
+}

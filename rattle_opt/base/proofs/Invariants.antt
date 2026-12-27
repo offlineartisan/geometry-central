@@ -1,0 +1,55 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod invariants ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.geometry_central_base.crate.given use
+    quadric_cost_batch_base-given,
+    quadric_cramer_sym3_batch_base-given
+from Rattle.geometry_central_base.specs use
+    clane_f64, cramer_sym3_f64_x, cramer_sym3_f64_y, cramer_sym3_f64_z, det3_sym_f64, lane_f64,
+    quadric_cost_sym_f64
+from native.List use length
+from std.Path use ◌≡◌
+
+abbrev pub quadric_cost_batch_base {𝓁} : quadric_cost_batch_base-given {𝓁, _}
+quadric_cost_batch_base = record {
+  cost_base = λ now.
+      (now.i ≤ now.n)
+      × (length now.out.old ≡ now.n)
+      × ((k : ℕ) → k < now.i →
+          clane_f64 now.out.old k ≡ quadric_cost_sym_f64
+              (lane_f64 now.a00.now k) (lane_f64 now.a01.now k) (lane_f64 now.a02.now k)
+              (lane_f64 now.a11.now k) (lane_f64 now.a12.now k) (lane_f64 now.a22.now k)
+              (lane_f64 now.bx.now k) (lane_f64 now.by.now k) (lane_f64 now.bz.now k)
+              (lane_f64 now.c.now k)
+              (lane_f64 now.vx.now k) (lane_f64 now.vy.now k) (lane_f64 now.vz.now k));
+  cost_base-measure = λ now. now.n - now.i;
+}
+
+abbrev pub quadric_cramer_sym3_batch_base {𝓁} : quadric_cramer_sym3_batch_base-given {𝓁, _}
+quadric_cramer_sym3_batch_base = record {
+  cramer_base = λ now.
+      (now.i ≤ now.n)
+      × (length now.out_x.old ≡ now.n)
+      × (length now.out_y.old ≡ now.n)
+      × (length now.out_z.old ≡ now.n)
+      × (length now.out_det.old ≡ now.n)
+      × ((k : ℕ) → k < now.i →
+          (clane_f64 now.out_x.old k ≡ cramer_sym3_f64_x
+              (lane_f64 now.a00.now k) (lane_f64 now.a01.now k) (lane_f64 now.a02.now k)
+              (lane_f64 now.a11.now k) (lane_f64 now.a12.now k) (lane_f64 now.a22.now k)
+              (lane_f64 now.bx.now k) (lane_f64 now.by.now k) (lane_f64 now.bz.now k))
+          × (clane_f64 now.out_y.old k ≡ cramer_sym3_f64_y
+              (lane_f64 now.a00.now k) (lane_f64 now.a01.now k) (lane_f64 now.a02.now k)
+              (lane_f64 now.a11.now k) (lane_f64 now.a12.now k) (lane_f64 now.a22.now k)
+              (lane_f64 now.bx.now k) (lane_f64 now.by.now k) (lane_f64 now.bz.now k))
+          × (clane_f64 now.out_z.old k ≡ cramer_sym3_f64_z
+              (lane_f64 now.a00.now k) (lane_f64 now.a01.now k) (lane_f64 now.a02.now k)
+              (lane_f64 now.a11.now k) (lane_f64 now.a12.now k) (lane_f64 now.a22.now k)
+              (lane_f64 now.bx.now k) (lane_f64 now.by.now k) (lane_f64 now.bz.now k))
+          × (clane_f64 now.out_det.old k ≡ det3_sym_f64
+              (lane_f64 now.a00.now k) (lane_f64 now.a01.now k) (lane_f64 now.a02.now k)
+              (lane_f64 now.a11.now k) (lane_f64 now.a12.now k) (lane_f64 now.a22.now k)));
+  cramer_base-measure = λ now. now.n - now.i;
+}

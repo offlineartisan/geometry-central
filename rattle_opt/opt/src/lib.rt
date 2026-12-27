@@ -1,0 +1,252 @@
+// SPDX-License-Identifier: MIT
+#![targets("x86_64-linux")]
+#![total]
+
+//! Formally proved AVX2 `f64x4` SIMD kernels (`#![total]`, `proved = True`, 0 axioms, 0 `unsafe`)
+//! matching `geometry_central_base` bit-for-bit (0 ULP, Regime B):
+//! - `quadric_cost_batch_opt`: 4-wide `f64x4` symmetric 6-entry quadric error evaluation
+//! - `quadric_cramer_sym3_batch_opt`: 4-wide `f64x4` symmetric 3x3 cofactor/Cramer solver
+
+use core::simd::StdFloat;
+use core::simd::prelude::*;
+use dsp_core::{dot3_fma_f64x4, load_f64x4, store_f64x4};
+use geometry_central_base::{quadric_cost_sym_scalar, quadric_cramer_sym3_scalar};
+
+#[inline(always)]
+fn quadric_cost_sym_f64x4(
+    a00: f64x4, a01: f64x4, a02: f64x4, a11: f64x4, a12: f64x4, a22: f64x4,
+    bx: f64x4, by: f64x4, bz: f64x4, c: f64x4,
+    vx: f64x4, vy: f64x4, vz: f64x4,
+    two: f64x4,
+) -> f64x4
+    requires { (l : ℕ) → l < 4 → specs.lane_f64 two l ≡ specs.two64 }
+    ensures {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result l ≡ specs.quadric_cost_sym_f64
+                (specs.lane_f64 a00 l) (specs.lane_f64 a01 l) (specs.lane_f64 a02 l)
+                (specs.lane_f64 a11 l) (specs.lane_f64 a12 l) (specs.lane_f64 a22 l)
+                (specs.lane_f64 bx l) (specs.lane_f64 by l) (specs.lane_f64 bz l)
+                (specs.lane_f64 c l)
+                (specs.lane_f64 vx l) (specs.lane_f64 vy l) (specs.lane_f64 vz l)
+    }
+{
+    let diag = dot3_fma_f64x4(a00, a11, a22, vx * vx, vy * vy, vz * vz);
+    let off = dot3_fma_f64x4(a01, a02, a12, vx * vy, vx * vz, vy * vz);
+    let bv = dot3_fma_f64x4(bx, by, bz, vx, vy, vz);
+    let s_ob = off + bv;
+    let s_dc = diag + c;
+    two.mul_add(s_ob, s_dc)
+}
+
+#[inline(never)]
+pub fn quadric_cost_batch_opt(
+    a00: &[f64], a01: &[f64], a02: &[f64], a11: &[f64], a12: &[f64], a22: &[f64],
+    bx: &[f64], by: &[f64], bz: &[f64], c: &[f64],
+    vx: &[f64], vy: &[f64], vz: &[f64],
+    out: &mut [f64],
+)
+    requires {
+        (length a01.now ≡ length a00.now)
+        × (length a02.now ≡ length a00.now)
+        × (length a11.now ≡ length a00.now)
+        × (length a12.now ≡ length a00.now)
+        × (length a22.now ≡ length a00.now)
+        × (length bx.now ≡ length a00.now)
+        × (length by.now ≡ length a00.now)
+        × (length bz.now ≡ length a00.now)
+        × (length c.now ≡ length a00.now)
+        × (length vx.now ≡ length a00.now)
+        × (length vy.now ≡ length a00.now)
+        × (length vz.now ≡ length a00.now)
+        × (length out.old ≡ length a00.now)
+    }
+    ensures len { length out.new ≡ length a00.now }
+    ensures elems {
+        (k : ℕ) → k < length a00.now →
+            specs.clane_f64 out.new k ≡ specs.quadric_cost_sym_f64
+                (specs.lane_f64 a00.now k) (specs.lane_f64 a01.now k) (specs.lane_f64 a02.now k)
+                (specs.lane_f64 a11.now k) (specs.lane_f64 a12.now k) (specs.lane_f64 a22.now k)
+                (specs.lane_f64 bx.now k) (specs.lane_f64 by.now k) (specs.lane_f64 bz.now k)
+                (specs.lane_f64 c.now k)
+                (specs.lane_f64 vx.now k) (specs.lane_f64 vy.now k) (specs.lane_f64 vz.now k)
+    }
+{
+    let n = a00.len();
+    let two = f64x4::splat(2.0_f64);
+    let mut i: usize = 0;
+    'cost_opt_main: while i + 4 <= n {
+        let res = quadric_cost_sym_f64x4(
+            load_f64x4(a00, i), load_f64x4(a01, i), load_f64x4(a02, i),
+            load_f64x4(a11, i), load_f64x4(a12, i), load_f64x4(a22, i),
+            load_f64x4(bx, i), load_f64x4(by, i), load_f64x4(bz, i), load_f64x4(c, i),
+            load_f64x4(vx, i), load_f64x4(vy, i), load_f64x4(vz, i),
+            two,
+        );
+        store_f64x4(out, i, res);
+        i += 4;
+    }
+    'cost_opt_tail: while i < n {
+        out[i] = quadric_cost_sym_scalar(
+            a00[i], a01[i], a02[i], a11[i], a12[i], a22[i],
+            bx[i], by[i], bz[i], c[i],
+            vx[i], vy[i], vz[i],
+        );
+        i += 1;
+    }
+}
+
+#[inline(always)]
+fn quadric_cramer_sym3_f64x4(
+    a00: f64x4, a01: f64x4, a02: f64x4, a11: f64x4, a12: f64x4, a22: f64x4,
+    bx: f64x4, by: f64x4, bz: f64x4,
+    neg_one: f64x4,
+) -> (f64x4, f64x4, f64x4, f64x4)
+    requires { (l : ℕ) → l < 4 → specs.lane_f64 neg_one l ≡ specs.neg_one64 }
+    ensures x {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result.0 l ≡ specs.cramer_sym3_f64_x
+                (specs.lane_f64 a00 l) (specs.lane_f64 a01 l) (specs.lane_f64 a02 l)
+                (specs.lane_f64 a11 l) (specs.lane_f64 a12 l) (specs.lane_f64 a22 l)
+                (specs.lane_f64 bx l) (specs.lane_f64 by l) (specs.lane_f64 bz l)
+    }
+    ensures y {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result.1 l ≡ specs.cramer_sym3_f64_y
+                (specs.lane_f64 a00 l) (specs.lane_f64 a01 l) (specs.lane_f64 a02 l)
+                (specs.lane_f64 a11 l) (specs.lane_f64 a12 l) (specs.lane_f64 a22 l)
+                (specs.lane_f64 bx l) (specs.lane_f64 by l) (specs.lane_f64 bz l)
+    }
+    ensures z {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result.2 l ≡ specs.cramer_sym3_f64_z
+                (specs.lane_f64 a00 l) (specs.lane_f64 a01 l) (specs.lane_f64 a02 l)
+                (specs.lane_f64 a11 l) (specs.lane_f64 a12 l) (specs.lane_f64 a22 l)
+                (specs.lane_f64 bx l) (specs.lane_f64 by l) (specs.lane_f64 bz l)
+    }
+    ensures det {
+        (l : ℕ) → l < 4 →
+            specs.clane_f64 result.3 l ≡ specs.det3_sym_f64
+                (specs.lane_f64 a00 l) (specs.lane_f64 a01 l) (specs.lane_f64 a02 l)
+                (specs.lane_f64 a11 l) (specs.lane_f64 a12 l) (specs.lane_f64 a22 l)
+    }
+{
+    let c00 = a11 * a22 - a12 * a12;
+    let c01 = a02 * a12 - a01 * a22;
+    let c02 = a01 * a12 - a02 * a11;
+    let c11 = a00 * a22 - a02 * a02;
+    let c12 = a01 * a02 - a00 * a12;
+    let c22 = a00 * a11 - a01 * a01;
+    let det = dot3_fma_f64x4(a00, a01, a02, c00, c01, c02);
+    let inv_det = neg_one / det;
+    let rx = dot3_fma_f64x4(c00, c01, c02, bx, by, bz) * inv_det;
+    let ry = dot3_fma_f64x4(c01, c11, c12, bx, by, bz) * inv_det;
+    let rz = dot3_fma_f64x4(c02, c12, c22, bx, by, bz) * inv_det;
+    (rx, ry, rz, det)
+}
+
+#[inline(never)]
+pub fn quadric_cramer_sym3_batch_opt(
+    a00: &[f64], a01: &[f64], a02: &[f64], a11: &[f64], a12: &[f64], a22: &[f64],
+    bx: &[f64], by: &[f64], bz: &[f64],
+    out_x: &mut [f64], out_y: &mut [f64], out_z: &mut [f64], out_det: &mut [f64],
+)
+    requires {
+        (length a01.now ≡ length a00.now)
+        × (length a02.now ≡ length a00.now)
+        × (length a11.now ≡ length a00.now)
+        × (length a12.now ≡ length a00.now)
+        × (length a22.now ≡ length a00.now)
+        × (length bx.now ≡ length a00.now)
+        × (length by.now ≡ length a00.now)
+        × (length bz.now ≡ length a00.now)
+        × (length out_x.old ≡ length a00.now)
+        × (length out_y.old ≡ length a00.now)
+        × (length out_z.old ≡ length a00.now)
+        × (length out_det.old ≡ length a00.now)
+    }
+    ensures len_x { length out_x.new ≡ length a00.now }
+    ensures len_y { length out_y.new ≡ length a00.now }
+    ensures len_z { length out_z.new ≡ length a00.now }
+    ensures len_det { length out_det.new ≡ length a00.now }
+    ensures elems {
+        (k : ℕ) → k < length a00.now →
+            (specs.clane_f64 out_x.new k ≡ specs.cramer_sym3_f64_x
+                (specs.lane_f64 a00.now k) (specs.lane_f64 a01.now k) (specs.lane_f64 a02.now k)
+                (specs.lane_f64 a11.now k) (specs.lane_f64 a12.now k) (specs.lane_f64 a22.now k)
+                (specs.lane_f64 bx.now k) (specs.lane_f64 by.now k) (specs.lane_f64 bz.now k))
+            × (specs.clane_f64 out_y.new k ≡ specs.cramer_sym3_f64_y
+                (specs.lane_f64 a00.now k) (specs.lane_f64 a01.now k) (specs.lane_f64 a02.now k)
+                (specs.lane_f64 a11.now k) (specs.lane_f64 a12.now k) (specs.lane_f64 a22.now k)
+                (specs.lane_f64 bx.now k) (specs.lane_f64 by.now k) (specs.lane_f64 bz.now k))
+            × (specs.clane_f64 out_z.new k ≡ specs.cramer_sym3_f64_z
+                (specs.lane_f64 a00.now k) (specs.lane_f64 a01.now k) (specs.lane_f64 a02.now k)
+                (specs.lane_f64 a11.now k) (specs.lane_f64 a12.now k) (specs.lane_f64 a22.now k)
+                (specs.lane_f64 bx.now k) (specs.lane_f64 by.now k) (specs.lane_f64 bz.now k))
+            × (specs.clane_f64 out_det.new k ≡ specs.det3_sym_f64
+                (specs.lane_f64 a00.now k) (specs.lane_f64 a01.now k) (specs.lane_f64 a02.now k)
+                (specs.lane_f64 a11.now k) (specs.lane_f64 a12.now k) (specs.lane_f64 a22.now k))
+    }
+{
+    let n = a00.len();
+    let neg_one = f64x4::splat(-1.0_f64);
+    let mut i: usize = 0;
+    'cramer_opt_main: while i + 4 <= n {
+        let (rx, ry, rz, det) = quadric_cramer_sym3_f64x4(
+            load_f64x4(a00, i), load_f64x4(a01, i), load_f64x4(a02, i),
+            load_f64x4(a11, i), load_f64x4(a12, i), load_f64x4(a22, i),
+            load_f64x4(bx, i), load_f64x4(by, i), load_f64x4(bz, i),
+            neg_one,
+        );
+        store_f64x4(out_x, i, rx);
+        store_f64x4(out_y, i, ry);
+        store_f64x4(out_z, i, rz);
+        store_f64x4(out_det, i, det);
+        i += 4;
+    }
+    'cramer_opt_tail: while i < n {
+        let (rx, ry, rz, det) = quadric_cramer_sym3_scalar(
+            a00[i], a01[i], a02[i], a11[i], a12[i], a22[i],
+            bx[i], by[i], bz[i],
+        );
+        out_x[i] = rx;
+        out_y[i] = ry;
+        out_z[i] = rz;
+        out_det[i] = det;
+        i += 1;
+    }
+}
+
+#[test]
+fn test_quadric_opt_smoke() {
+    let a00 = [2.0_f64, 4.0, 1.0, 3.0, 5.0];
+    let a01 = [0.0_f64, 1.0, 0.0, 0.5, -1.0];
+    let a02 = [0.0_f64, 0.0, 0.0, 0.25, 0.5];
+    let a11 = [4.0_f64, 3.0, 0.0, 4.0, 6.0];
+    let a12 = [0.0_f64, 0.0, 0.0, -0.5, 1.0];
+    let a22 = [8.0_f64, 2.0, 0.0, 2.0, 7.0];
+    let bx = [-4.0_f64, -5.0, -1.0, 1.0, -2.0];
+    let by = [8.0_f64, -4.0, 0.0, -2.0, 3.0];
+    let bz = [-24.0_f64, -6.0, 0.0, 0.5, -1.0];
+    let c = [100.0_f64, 50.0, 1.0, 10.0, 20.0];
+
+    let mut ox = [0.0_f64; 5];
+    let mut oy = [0.0_f64; 5];
+    let mut oz = [0.0_f64; 5];
+    let mut odet = [0.0_f64; 5];
+    quadric_cramer_sym3_batch_opt(&a00, &a01, &a02, &a11, &a12, &a22, &bx, &by, &bz, &mut ox, &mut oy, &mut oz, &mut odet);
+    assert_eq!(odet[0], 64.0_f64);
+    assert_eq!(ox[0], 2.0_f64);
+    assert_eq!(oy[0], -2.0_f64);
+    assert_eq!(oz[0], 3.0_f64);
+    assert_eq!(odet[1], 22.0_f64);
+    assert_eq!(ox[1], 1.0_f64);
+    assert_eq!(odet[2], 0.0_f64);
+
+    let vx_in = [2.0_f64, 1.0, 0.0, 0.0, 0.0];
+    let vy_in = [-2.0_f64, 1.0, 0.0, 0.0, 0.0];
+    let vz_in = [3.0_f64, 3.0, 0.0, 0.0, 0.0];
+    let mut oc = [0.0_f64; 5];
+    quadric_cost_batch_opt(&a00, &a01, &a02, &a11, &a12, &a22, &bx, &by, &bz, &c, &vx_in, &vy_in, &vz_in, &mut oc);
+    assert_eq!(oc[0], 4.0_f64);
+    assert_eq!(oc[1], 23.0_f64);
+}

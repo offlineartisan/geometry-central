@@ -1,0 +1,158 @@
+-- SPDX-License-Identifier: MIT
+-- Exact rational (ℚ) and IEEE-754 binary64 specs for 3x3 symmetric quadric
+-- error metric cost evaluation and closed-form cofactor/Cramer solver.
+-- Re-exports shared primitives from `@rattle_dsp_proofs//dsp_core` without duplication.
+
+pub from Rattle.dsp_core.specs.Dot use dot3_fma64, dot3_q
+pub from Rattle.dsp_core.specs.Lanes use clane_f64, lane_f64, zero64
+from RattleIeee.Arithmetic use add, div, mul, mul_add, sub
+from RattleIeee.Bits use of_bits
+pub from RattleIeee.Float use Float, binary64, canonicalize
+from reals.Rational.Rat use ℚ, neg as negℚ, 𝟘, 𝟙, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌
+
+-- Exact IEEE-754 binary64 constants: 2.0 and -1.0
+abbrev pub two64 : Float
+two64 = of_bits binary64 4611686018427387904
+
+abbrev pub neg_one64 : Float
+neg_one64 = of_bits binary64 13830554455654793216
+
+-- ============================================================================
+-- Exact rational (ℚ) specifications
+-- ============================================================================
+
+abbrev pub two_q : ℚ
+two_q = 𝟙 +ℚ 𝟙
+
+-- Full 3x3 matrix-vector quadratic error cost for symmetric A:
+--   v^T (A v) + 2 (b^T v) + c
+abbrev pub quadric_cost_full_q :
+    ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+quadric_cost_full_q a00 a01 a02 a11 a12 a22 bx by bz c vx vy vz =
+    let av0 = dot3_q a00 a01 a02 vx vy vz in
+    let av1 = dot3_q a01 a11 a12 vx vy vz in
+    let av2 = dot3_q a02 a12 a22 vx vy vz in
+    dot3_q vx vy vz av0 av1 av2 +ℚ two_q *ℚ dot3_q bx by bz vx vy vz +ℚ c
+
+-- Symmetric 6-entry quadratic error cost:
+--   (a00*vx^2 + a11*vy^2 + a22*vz^2) + 2*(a01*vx*vy + a02*vx*vz + a12*vy*vz + b^T v) + c
+abbrev pub quadric_cost_sym_q :
+    ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+quadric_cost_sym_q a00 a01 a02 a11 a12 a22 bx by bz c vx vy vz =
+    let diag = dot3_q a00 a11 a22 (vx *ℚ vx) (vy *ℚ vy) (vz *ℚ vz) in
+    let off = dot3_q a01 a02 a12 (vx *ℚ vy) (vx *ℚ vz) (vy *ℚ vz) in
+    let bv = dot3_q bx by bz vx vy vz in
+    diag +ℚ two_q *ℚ (off +ℚ bv) +ℚ c
+
+-- Symmetric 3x3 cofactors (= adjugate entries, since A = A^T => C^T = C)
+abbrev pub cof00_q : ℚ → ℚ → ℚ → ℚ
+cof00_q a11 a12 a22 = a11 *ℚ a22 -ℚ a12 *ℚ a12
+
+abbrev pub cof01_q : ℚ → ℚ → ℚ → ℚ → ℚ
+cof01_q a01 a02 a12 a22 = a02 *ℚ a12 -ℚ a01 *ℚ a22
+
+abbrev pub cof02_q : ℚ → ℚ → ℚ → ℚ → ℚ
+cof02_q a01 a02 a11 a12 = a01 *ℚ a12 -ℚ a02 *ℚ a11
+
+abbrev pub cof11_q : ℚ → ℚ → ℚ → ℚ
+cof11_q a00 a02 a22 = a00 *ℚ a22 -ℚ a02 *ℚ a02
+
+abbrev pub cof12_q : ℚ → ℚ → ℚ → ℚ → ℚ
+cof12_q a00 a01 a02 a12 = a01 *ℚ a02 -ℚ a00 *ℚ a12
+
+abbrev pub cof22_q : ℚ → ℚ → ℚ → ℚ
+cof22_q a00 a01 a11 = a00 *ℚ a11 -ℚ a01 *ℚ a01
+
+-- Symmetric 3x3 determinant expanded along row 0
+abbrev pub det3_sym_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+det3_sym_q a00 a01 a02 a11 a12 a22 =
+    dot3_q a00 a01 a02
+        (cof00_q a11 a12 a22)
+        (cof01_q a01 a02 a12 a22)
+        (cof02_q a01 a02 a11 a12)
+
+-- Numerator components of adj(A) * (-b)
+abbrev pub cramer_num0_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+cramer_num0_q a00 a01 a02 a11 a12 a22 bx by bz =
+    negℚ (dot3_q (cof00_q a11 a12 a22) (cof01_q a01 a02 a12 a22) (cof02_q a01 a02 a11 a12) bx by bz)
+
+abbrev pub cramer_num1_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+cramer_num1_q a00 a01 a02 a11 a12 a22 bx by bz =
+    negℚ (dot3_q (cof01_q a01 a02 a12 a22) (cof11_q a00 a02 a22) (cof12_q a00 a01 a02 a12) bx by bz)
+
+abbrev pub cramer_num2_q : ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ → ℚ
+cramer_num2_q a00 a01 a02 a11 a12 a22 bx by bz =
+    negℚ (dot3_q (cof02_q a01 a02 a11 a12) (cof12_q a00 a01 a02 a12) (cof22_q a00 a01 a11) bx by bz)
+
+-- ============================================================================
+-- Exact IEEE-754 binary64 specifications (Regime B, 0 ULP)
+-- ============================================================================
+
+abbrev pub quadric_cost_sym_f64 :
+    Float → Float → Float → Float → Float → Float
+    → Float → Float → Float → Float
+    → Float → Float → Float → Float
+quadric_cost_sym_f64 a00 a01 a02 a11 a12 a22 bx by bz c vx vy vz =
+    let diag = dot3_fma64 a00 a11 a22 (mul binary64 vx vx) (mul binary64 vy vy) (mul binary64 vz vz) in
+    let off = dot3_fma64 a01 a02 a12 (mul binary64 vx vy) (mul binary64 vx vz) (mul binary64 vy vz) in
+    let bv = dot3_fma64 bx by bz vx vy vz in
+    mul_add binary64 two64 (add binary64 off bv) (add binary64 diag c)
+
+abbrev pub cof00_f64 : Float → Float → Float → Float
+cof00_f64 a11 a12 a22 = sub binary64 (mul binary64 a11 a22) (mul binary64 a12 a12)
+
+abbrev pub cof01_f64 : Float → Float → Float → Float → Float
+cof01_f64 a01 a02 a12 a22 = sub binary64 (mul binary64 a02 a12) (mul binary64 a01 a22)
+
+abbrev pub cof02_f64 : Float → Float → Float → Float → Float
+cof02_f64 a01 a02 a11 a12 = sub binary64 (mul binary64 a01 a12) (mul binary64 a02 a11)
+
+abbrev pub cof11_f64 : Float → Float → Float → Float
+cof11_f64 a00 a02 a22 = sub binary64 (mul binary64 a00 a22) (mul binary64 a02 a02)
+
+abbrev pub cof12_f64 : Float → Float → Float → Float → Float
+cof12_f64 a00 a01 a02 a12 = sub binary64 (mul binary64 a01 a02) (mul binary64 a00 a12)
+
+abbrev pub cof22_f64 : Float → Float → Float → Float
+cof22_f64 a00 a01 a11 = sub binary64 (mul binary64 a00 a11) (mul binary64 a01 a01)
+
+abbrev pub det3_sym_f64 : Float → Float → Float → Float → Float → Float → Float
+det3_sym_f64 a00 a01 a02 a11 a12 a22 =
+    dot3_fma64 a00 a01 a02
+        (cof00_f64 a11 a12 a22)
+        (cof01_f64 a01 a02 a12 a22)
+        (cof02_f64 a01 a02 a11 a12)
+
+abbrev pub cramer_sym3_f64_x :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float → Float
+cramer_sym3_f64_x a00 a01 a02 a11 a12 a22 bx by bz =
+    let c00 = cof00_f64 a11 a12 a22 in
+    let c01 = cof01_f64 a01 a02 a12 a22 in
+    let c02 = cof02_f64 a01 a02 a11 a12 in
+    let det = dot3_fma64 a00 a01 a02 c00 c01 c02 in
+    let inv_det = div binary64 neg_one64 det in
+    mul binary64 (dot3_fma64 c00 c01 c02 bx by bz) inv_det
+
+abbrev pub cramer_sym3_f64_y :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float → Float
+cramer_sym3_f64_y a00 a01 a02 a11 a12 a22 bx by bz =
+    let c00 = cof00_f64 a11 a12 a22 in
+    let c01 = cof01_f64 a01 a02 a12 a22 in
+    let c02 = cof02_f64 a01 a02 a11 a12 in
+    let c11 = cof11_f64 a00 a02 a22 in
+    let c12 = cof12_f64 a00 a01 a02 a12 in
+    let det = dot3_fma64 a00 a01 a02 c00 c01 c02 in
+    let inv_det = div binary64 neg_one64 det in
+    mul binary64 (dot3_fma64 c01 c11 c12 bx by bz) inv_det
+
+abbrev pub cramer_sym3_f64_z :
+    Float → Float → Float → Float → Float → Float → Float → Float → Float → Float
+cramer_sym3_f64_z a00 a01 a02 a11 a12 a22 bx by bz =
+    let c00 = cof00_f64 a11 a12 a22 in
+    let c01 = cof01_f64 a01 a02 a12 a22 in
+    let c02 = cof02_f64 a01 a02 a11 a12 in
+    let c12 = cof12_f64 a00 a01 a02 a12 in
+    let c22 = cof22_f64 a00 a01 a11 in
+    let det = dot3_fma64 a00 a01 a02 c00 c01 c02 in
+    let inv_det = div binary64 neg_one64 det in
+    mul binary64 (dot3_fma64 c02 c12 c22 bx by bz) inv_det

@@ -1,0 +1,6 @@
+-- SPDX-License-Identifier: MIT
+-- Re-exports exact rational and binary64 quadric specs from geometry_central_base.
+pub from Rattle.geometry_central_base.specs use
+    clane_f64, cramer_sym3_f64_x, cramer_sym3_f64_y, cramer_sym3_f64_z, det3_sym_f64,
+    dot3_fma64, lane_f64, neg_one64, quadric_cost_sym_f64, two64
+pub from RattleIeee.Float use Float, binary64, canonicalize

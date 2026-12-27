@@ -1,0 +1,182 @@
+-- SPDX-License-Identifier: MIT
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use ℕ, ◌+◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Auto use auto, with_elements
+from Rattle.dsp_core.specs.Dot use dot3_q
+from Rattle.dsp_core.specs.Lemmas.Canon use canon, fma-canon-a, fma-canon-b, fma-canon-c
+from Rattle.dsp_core.specs.Lemmas.SimdLanes64 use elem_lane_f64
+from Rattle.geometry_central_base.crate.needs use quadric_cramer_sym3_batch_base-cramer_base-preserved-goal
+from Rattle.geometry_central_base.specs use
+    clane_f64, cof00_q, cof01_q, cof02_q, cof11_q, cof12_q, cof22_q,
+    cramer_num0_q, cramer_num1_q, cramer_num2_q, det3_sym_q, lane_f64,
+    quadric_cost_full_q, quadric_cost_sym_q
+from RattleFloats.Solve.Rat use alike, atom as qatom, ring
+from RattleIeee.Float use canonicalize
+from native.List use elements, get_or, get_or-set_same, lengths, set
+from reals.Rational.Rat use ℚ, neg as negℚ, 𝟘, ◌*◌ as ◌*ℚ◌, ◌+◌ as ◌+ℚ◌, ◌-◌ as ◌-ℚ◌
+from std.Logic use inl, inr, ◌⊎◌
+from std.Path use ap, refl, sym, ◌∙◌, ◌≡◌
+
+pub ruleset default_tactic = (with_elements, auto, canon, elements, fma-canon-a, fma-canon-b, fma-canon-c)
+
+pub quadric_cramer_sym3_batch_base-cramer_base-preserved {𝓁} :
+    quadric_cramer_sym3_batch_base-cramer_base-preserved-goal {𝓁}
+quadric_cramer_sym3_batch_base-cramer_base-preserved known =
+    let inv = known.cramer_base.invariant in
+    let i = known.cramer_base.i in
+    let n = known.len-n.result in
+    let hle : known.i.result ≤ n = omega in
+    let lx : _ = grind (lengths, inv.1) in
+    let ly : _ = grind (lengths, inv.2) in
+    let lz : _ = grind (lengths, inv.3) in
+    let ld : _ = grind (lengths, inv.4) in
+    let ha00 = elem_lane_f64 known.args.a00.now i i known.element-a00.value refl known.element-a00.is in
+    let ha01 = elem_lane_f64 known.args.a01.now i i known.element-a01.value refl known.element-a01.is in
+    let ha02 = elem_lane_f64 known.args.a02.now i i known.element-a02.value refl known.element-a02.is in
+    let ha11 = elem_lane_f64 known.args.a11.now i i known.element-a11.value refl known.element-a11.is in
+    let ha12 = elem_lane_f64 known.args.a12.now i i known.element-a12.value refl known.element-a12.is in
+    let ha22 = elem_lane_f64 known.args.a22.now i i known.element-a22.value refl known.element-a22.is in
+    let hbx = elem_lane_f64 known.args.bx.now i i known.element-bx.value refl known.element-bx.is in
+    let hby = elem_lane_f64 known.args.by.now i i known.element-by.value refl known.element-by.is in
+    let hbz = elem_lane_f64 known.args.bz.now i i known.element-bz.value refl known.element-bz.is in
+    (hle, lx, ly, lz, ld, λ k hk.
+        let cases : (k < i) ⊎ (k ≡ i) = omega in
+        elim cases [
+            inl hlt ↦
+                let prev = inv.5 k hlt in
+                (grind only (elements, prev.0, hlt),
+                 grind only (elements, prev.1, hlt),
+                 grind only (elements, prev.2, hlt),
+                 grind only (elements, prev.3, hlt))
+            | inr heq ↦
+                let i_lt : i < n = omega in
+                let rx = known.quadric_cramer_sym3_scalar-rx.result in
+                let ha00k = ha00 ∙ ap (lane_f64 known.args.a00.now) (sym heq) in
+                let ha01k = ha01 ∙ ap (lane_f64 known.args.a01.now) (sym heq) in
+                let ha02k = ha02 ∙ ap (lane_f64 known.args.a02.now) (sym heq) in
+                let ha11k = ha11 ∙ ap (lane_f64 known.args.a11.now) (sym heq) in
+                let ha12k = ha12 ∙ ap (lane_f64 known.args.a12.now) (sym heq) in
+                let ha22k = ha22 ∙ ap (lane_f64 known.args.a22.now) (sym heq) in
+                let hbxk = hbx ∙ ap (lane_f64 known.args.bx.now) (sym heq) in
+                let hbyk = hby ∙ ap (lane_f64 known.args.by.now) (sym heq) in
+                let hbzk = hbz ∙ ap (lane_f64 known.args.bz.now) (sym heq) in
+                let sx = ap (λ idx. clane_f64 (set known.cramer_base.out_x i rx.0) idx) heq
+                    ∙ ap canonicalize (get_or-set_same known.cramer_base.out_x i rx.0 _ (omega (i_lt, inv.1))) in
+                let sy = ap (λ idx. clane_f64 (set known.cramer_base.out_y i rx.1) idx) heq
+                    ∙ ap canonicalize (get_or-set_same known.cramer_base.out_y i rx.1 _ (omega (i_lt, inv.2))) in
+                let sz = ap (λ idx. clane_f64 (set known.cramer_base.out_z i rx.2) idx) heq
+                    ∙ ap canonicalize (get_or-set_same known.cramer_base.out_z i rx.2 _ (omega (i_lt, inv.3))) in
+                let sd = ap (λ idx. clane_f64 (set known.cramer_base.out_det i rx.3) idx) heq
+                    ∙ ap canonicalize (get_or-set_same known.cramer_base.out_det i rx.3 _ (omega (i_lt, inv.4))) in
+                (sx ∙ known.quadric_cramer_sym3_scalar-rx.ensures.x ∙ grind_qf only (ha00k, ha01k, ha02k, ha11k, ha12k, ha22k, hbxk, hbyk, hbzk),
+                 sy ∙ known.quadric_cramer_sym3_scalar-rx.ensures.y ∙ grind_qf only (ha00k, ha01k, ha02k, ha11k, ha12k, ha22k, hbxk, hbyk, hbzk),
+                 sz ∙ known.quadric_cramer_sym3_scalar-rx.ensures.z ∙ grind_qf only (ha00k, ha01k, ha02k, ha11k, ha12k, ha22k, hbxk, hbyk, hbzk),
+                 sd ∙ known.quadric_cramer_sym3_scalar-rx.ensures.det ∙ grind_qf only (ha00k, ha01k, ha02k, ha11k, ha12k, ha22k))
+        ])
+
+-- ============================================================================
+-- Exact rational (ℚ) algebraic theorems (0 axioms)
+-- ============================================================================
+
+-- 1. Symmetric 6-entry quadratic cost equals full 3x3 mat-vec cost over ℚ.
+pub sym_quad_cost_eq_full_q :
+    (a00 a01 a02 a11 a12 a22 bx by bz c vx vy vz : ℚ)
+    → quadric_cost_sym_q a00 a01 a02 a11 a12 a22 bx by bz c vx vy vz
+      ≡ quadric_cost_full_q a00 a01 a02 a11 a12 a22 bx by bz c vx vy vz
+sym_quad_cost_eq_full_q a00 a01 a02 a11 a12 a22 bx by bz c vx vy vz =
+    ring (reify qatom) unfold alike in tt
+
+-- 2. Symmetric 3x3 matrix-adjugate identity: A * adj(A) = det(A) * I (all 9 entries).
+pub adj_mul_sym3_00_q :
+    (a00 a01 a02 a11 a12 a22 : ℚ)
+    → dot3_q a00 a01 a02 (cof00_q a11 a12 a22) (cof01_q a01 a02 a12 a22) (cof02_q a01 a02 a11 a12)
+      ≡ det3_sym_q a00 a01 a02 a11 a12 a22
+adj_mul_sym3_00_q a00 a01 a02 a11 a12 a22 = ring (reify qatom) unfold alike in tt
+
+pub adj_mul_sym3_01_q :
+    (a00 a01 a02 a11 a12 a22 : ℚ)
+    → dot3_q a00 a01 a02 (cof01_q a01 a02 a12 a22) (cof11_q a00 a02 a22) (cof12_q a00 a01 a02 a12) ≡ 𝟘
+adj_mul_sym3_01_q a00 a01 a02 a11 a12 a22 = ring (reify qatom) unfold alike in tt
+
+pub adj_mul_sym3_02_q :
+    (a00 a01 a02 a11 a12 a22 : ℚ)
+    → dot3_q a00 a01 a02 (cof02_q a01 a02 a11 a12) (cof12_q a00 a01 a02 a12) (cof22_q a00 a01 a11) ≡ 𝟘
+adj_mul_sym3_02_q a00 a01 a02 a11 a12 a22 = ring (reify qatom) unfold alike in tt
+
+pub adj_mul_sym3_10_q :
+    (a00 a01 a02 a11 a12 a22 : ℚ)
+    → dot3_q a01 a11 a12 (cof00_q a11 a12 a22) (cof01_q a01 a02 a12 a22) (cof02_q a01 a02 a11 a12) ≡ 𝟘
+adj_mul_sym3_10_q a00 a01 a02 a11 a12 a22 = ring (reify qatom) unfold alike in tt
+
+pub adj_mul_sym3_11_q :
+    (a00 a01 a02 a11 a12 a22 : ℚ)
+    → dot3_q a01 a11 a12 (cof01_q a01 a02 a12 a22) (cof11_q a00 a02 a22) (cof12_q a00 a01 a02 a12)
+      ≡ det3_sym_q a00 a01 a02 a11 a12 a22
+adj_mul_sym3_11_q a00 a01 a02 a11 a12 a22 = ring (reify qatom) unfold alike in tt
+
+pub adj_mul_sym3_12_q :
+    (a00 a01 a02 a11 a12 a22 : ℚ)
+    → dot3_q a01 a11 a12 (cof02_q a01 a02 a11 a12) (cof12_q a00 a01 a02 a12) (cof22_q a00 a01 a11) ≡ 𝟘
+adj_mul_sym3_12_q a00 a01 a02 a11 a12 a22 = ring (reify qatom) unfold alike in tt
+
+pub adj_mul_sym3_20_q :
+    (a00 a01 a02 a11 a12 a22 : ℚ)
+    → dot3_q a02 a12 a22 (cof00_q a11 a12 a22) (cof01_q a01 a02 a12 a22) (cof02_q a01 a02 a11 a12) ≡ 𝟘
+adj_mul_sym3_20_q a00 a01 a02 a11 a12 a22 = ring (reify qatom) unfold alike in tt
+
+pub adj_mul_sym3_21_q :
+    (a00 a01 a02 a11 a12 a22 : ℚ)
+    → dot3_q a02 a12 a22 (cof01_q a01 a02 a12 a22) (cof11_q a00 a02 a22) (cof12_q a00 a01 a02 a12) ≡ 𝟘
+adj_mul_sym3_21_q a00 a01 a02 a11 a12 a22 = ring (reify qatom) unfold alike in tt
+
+pub adj_mul_sym3_22_q :
+    (a00 a01 a02 a11 a12 a22 : ℚ)
+    → dot3_q a02 a12 a22 (cof02_q a01 a02 a11 a12) (cof12_q a00 a01 a02 a12) (cof22_q a00 a01 a11)
+      ≡ det3_sym_q a00 a01 a02 a11 a12 a22
+adj_mul_sym3_22_q a00 a01 a02 a11 a12 a22 = ring (reify qatom) unfold alike in tt
+
+-- 3. Cleared-denominator Cramer solution identity: A * (adj(A) * (-b)) = det(A) * (-b)
+pub cramer_sym3_solves_0_q :
+    (a00 a01 a02 a11 a12 a22 bx by bz : ℚ)
+    → dot3_q a00 a01 a02
+        (cramer_num0_q a00 a01 a02 a11 a12 a22 bx by bz)
+        (cramer_num1_q a00 a01 a02 a11 a12 a22 bx by bz)
+        (cramer_num2_q a00 a01 a02 a11 a12 a22 bx by bz)
+      ≡ det3_sym_q a00 a01 a02 a11 a12 a22 *ℚ negℚ bx
+cramer_sym3_solves_0_q a00 a01 a02 a11 a12 a22 bx by bz =
+    ring (reify qatom) unfold alike in tt
+
+pub cramer_sym3_solves_1_q :
+    (a00 a01 a02 a11 a12 a22 bx by bz : ℚ)
+    → dot3_q a01 a11 a12
+        (cramer_num0_q a00 a01 a02 a11 a12 a22 bx by bz)
+        (cramer_num1_q a00 a01 a02 a11 a12 a22 bx by bz)
+        (cramer_num2_q a00 a01 a02 a11 a12 a22 bx by bz)
+      ≡ det3_sym_q a00 a01 a02 a11 a12 a22 *ℚ negℚ by
+cramer_sym3_solves_1_q a00 a01 a02 a11 a12 a22 bx by bz =
+    ring (reify qatom) unfold alike in tt
+
+pub cramer_sym3_solves_2_q :
+    (a00 a01 a02 a11 a12 a22 bx by bz : ℚ)
+    → dot3_q a02 a12 a22
+        (cramer_num0_q a00 a01 a02 a11 a12 a22 bx by bz)
+        (cramer_num1_q a00 a01 a02 a11 a12 a22 bx by bz)
+        (cramer_num2_q a00 a01 a02 a11 a12 a22 bx by bz)
+      ≡ det3_sym_q a00 a01 a02 a11 a12 a22 *ℚ negℚ bz
+cramer_sym3_solves_2_q a00 a01 a02 a11 a12 a22 bx by bz =
+    ring (reify qatom) unfold alike in tt
+
+-- 4. Quadric optimality identity (Garland-Heckbert):
+--    when A x = -b, Q(v) - Q(x) = (v - x)^T A (v - x) (cleared of b using b = -A x).
+pub sym_quad_stationary_q :
+    (a00 a01 a02 a11 a12 a22 c xx xy xz vx vy vz : ℚ)
+    → let bx = negℚ (dot3_q a00 a01 a02 xx xy xz) in
+      let by = negℚ (dot3_q a01 a11 a12 xx xy xz) in
+      let bz = negℚ (dot3_q a02 a12 a22 xx xy xz) in
+      quadric_cost_sym_q a00 a01 a02 a11 a12 a22 bx by bz c vx vy vz
+      ≡ quadric_cost_sym_q a00 a01 a02 a11 a12 a22 bx by bz c xx xy xz
+        +ℚ quadric_cost_sym_q a00 a01 a02 a11 a12 a22 𝟘 𝟘 𝟘 𝟘 (vx -ℚ xx) (vy -ℚ xy) (vz -ℚ xz)
+sym_quad_stationary_q a00 a01 a02 a11 a12 a22 c xx xy xz vx vy vz =
+    ring (reify qatom) unfold alike in tt
